@@ -1,0 +1,1000 @@
+import React, { useState, useEffect, useCallback, useRef, useContext, createContext } from 'react';
+import { Home, ListTodo, ShoppingCart, Trash2, Plus, Check, Menu, Loader2, Thermometer, Camera, Upload, ClipboardList, X, Settings, ChevronDown, Zap, PlusSquare, Lock, LogOut, ChevronRight, CreditCard, ScanLine, MoreVertical, Utensils, ChevronLeft, Compass, Shield, Wifi, BellRing, Moon, Sun, AlertCircle, CheckCircle as CheckCircleIcon, Star } from 'lucide-react';
+
+// --- Local Data Hook (Replaces Firebase) ---
+const useLocalStorage = (key, initialValue) => {
+    const [storedValue, setStoredValue] = useState(() => {
+        try {
+            const item = window.localStorage.getItem(key);
+            return item ? JSON.parse(item) : initialValue;
+        } catch (error) {
+            console.error(error);
+            return initialValue;
+        }
+    });
+
+    const setValue = (value) => {
+        try {
+            const valueToStore = value instanceof Function ? value(storedValue) : value;
+            setStoredValue(valueToStore);
+            window.localStorage.setItem(key, JSON.stringify(valueToStore));
+        } catch (error) {
+            console.error(error);
+        }
+    };
+    return [storedValue, setValue];
+};
+
+
+// --- Context Setup ---
+const DataContext = createContext();
+const ActionsContext = createContext();
+
+export const useData = () => useContext(DataContext);
+export const useActions = () => useContext(ActionsContext);
+
+// --- HELPER & UI COMPONENTS (Defined before use) ---
+
+const StyleInjector = () => {
+    useEffect(() => {
+        const style = document.createElement('style');
+        style.textContent = `
+            @import url('https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400..700&family=Onest:wght@100..900&display=swap');
+            .font-onest { font-family: 'Onest', sans-serif; }
+            .font-instrument { font-family: 'Instrument Sans', sans-serif; }
+            body, .font-sans { font-family: 'Instrument Sans', sans-serif; }
+            h1, h2, h3, h4, h5, h6, .font-onest { font-family: 'Onest', sans-serif; }
+            @keyframes fadeIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+            .animate-fade-in { animation: fadeIn 0.5s ease-out forwards; }
+        `;
+        document.head.append(style);
+
+        // --- SCRIPT INJECTION FOR LIBRARIES ---
+        const scripts = [
+            { id: 'jsbarcode', src: "https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js" },
+            { id: 'zxing', src: "https://unpkg.com/@zxing/library@latest/umd/zxing.min.js" },
+            { id: 'tesseract', src: "https://unpkg.com/tesseract.js@5/dist/tesseract.min.js" }
+        ];
+
+        scripts.forEach(scriptInfo => {
+            const script = document.createElement('script');
+            script.id = scriptInfo.id;
+            script.src = scriptInfo.src;
+            script.async = true;
+            document.body.appendChild(script);
+        });
+
+        return () => {
+            if (document.head.contains(style)) document.head.removeChild(style);
+            scripts.forEach(scriptInfo => {
+                const script = document.getElementById(scriptInfo.id);
+                if (script && document.body.contains(script)) {
+                    document.body.removeChild(script);
+                }
+            });
+        }
+    }, []);
+    return null;
+}
+
+const Toast = ({ message, type }) => {
+    const icons = {
+        success: <CheckCircleIcon className="w-5 h-5" />,
+        error: <AlertCircle className="w-5 h-5" />,
+        info: <AlertCircle className="w-5 h-5" />,
+    };
+    const colors = {
+        success: 'bg-green-500',
+        error: 'bg-red-500',
+        info: 'bg-blue-500',
+    }
+
+    return (
+        <div className={`flex items-center text-white p-3 rounded-md shadow-lg animate-fade-in ${colors[type]}`}>
+            <div className="mr-3">{icons[type]}</div>
+            <p className="font-instrument text-sm font-medium">{message}</p>
+        </div>
+    );
+};
+
+const ToastContainer = ({ toasts }) => (
+    <div className="fixed top-4 right-4 z-[100] space-y-2">
+        {toasts.map(toast => (
+            <Toast key={toast.id} {...toast} />
+        ))}
+    </div>
+);
+
+const Skeleton = ({ className }) => <div className={`bg-gray-200 dark:bg-gray-700 animate-pulse rounded-md ${className}`}></div>
+
+const DashboardSkeleton = () => (
+    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
+        {[...Array(5)].map((_, i) => <Skeleton key={i} className="aspect-square rounded-2xl" />)}
+    </div>
+)
+
+const ListSkeleton = () => (
+    <div className="max-w-3xl mx-auto bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-6">
+        <Skeleton className="h-8 w-1/2 mb-6" />
+        <Skeleton className="h-12 w-full mb-6" />
+        <div className="space-y-3">
+            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-14 w-full" />
+        </div>
+    </div>
+);
+
+const LoadingSpinner = () => (
+    <div className="flex items-center justify-center h-full">
+        <div className="flex flex-col items-center">
+            <Loader2 className="w-12 h-12 text-[#7946FF] animate-spin" />
+            <p className="mt-4 text-gray-600 dark:text-gray-300 font-instrument">Loading Plentify...</p>
+        </div>
+    </div>
+);
+
+const Switch = ({ checked, onChange }) => {
+    const handleClick = (e) => {
+        e.stopPropagation();
+        if (onChange) {
+            onChange();
+        }
+    };
+    return (
+        <button onClick={handleClick} className={`relative inline-flex items-center h-7 w-12 rounded-full transition-colors duration-300 ${checked ? 'bg-[#7946FF]' : 'bg-gray-300 dark:bg-gray-600'}`}>
+            <span className={`inline-block w-5 h-5 transform bg-white rounded-full transition-transform duration-300 ${checked ? 'translate-x-6' : 'translate-x-1'}`} />
+        </button>
+    );
+}
+
+const ListItem = ({ item, onToggle, onDelete }) => (
+    <li className={`flex items-center justify-between p-3 rounded-lg transition-all duration-300 ${item.completed ? 'bg-gray-100 dark:bg-gray-800' : 'bg-white dark:bg-[#2d2545] hover:bg-gray-50 dark:hover:bg-gray-800'}`}>
+        <div className="flex items-center">
+            <button onClick={onToggle} className="mr-3 focus:outline-none">
+                <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center ${item.completed ? 'bg-[#3ED8CB] border-[#3ED8CB]' : 'border-gray-300 dark:border-gray-600'}`}>
+                    {item.completed && <Check className="w-4 h-4 text-white" />}
+                </div>
+            </button>
+            <span className={`font-instrument text-gray-700 dark:text-gray-200 ${item.completed ? 'line-through text-gray-400 dark:text-gray-500' : ''}`}>
+                {item.text}
+            </span>
+        </div>
+        <button onClick={onDelete} className="p-1 text-gray-400 hover:text-[#FF8474] rounded-full hover:bg-[#FF8474]/10 transition-colors focus:outline-none"><Trash2 className="w-5 h-5" /></button>
+    </li>
+);
+
+const InventoryItem = ({ item, onUpdate, onDelete, onMarkLow }) => {
+    const [quantity, setQuantity] = useState(item.quantity || '');
+    const handleQuantityChange = (e) => {
+        setQuantity(e.target.value);
+    };
+    const handleBlur = () => {
+        if(item.quantity !== quantity) {
+            onUpdate(item.id, { quantity });
+        }
+    };
+    return (
+        <li className="flex flex-col md:flex-row items-center justify-between p-3 rounded-lg bg-gray-50 dark:bg-gray-800">
+            <span className="font-instrument text-[#201A33] dark:text-white mb-2 md:mb-0 flex-1 truncate mr-2">{item.text}</span>
+            <div className="flex items-center space-x-2">
+                <input
+                    type="text"
+                    value={quantity}
+                    onChange={handleQuantityChange}
+                    onBlur={handleBlur}
+                    placeholder="Qty"
+                    className="font-instrument w-20 px-2 py-1 border border-gray-300 dark:border-gray-600 bg-transparent rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-[#7946FF]"
+                />
+                <button onClick={onMarkLow} className="p-2 text-sm bg-yellow-400 text-yellow-900 rounded-md hover:bg-yellow-500 transition-colors font-instrument">
+                    Low
+                </button>
+                 <button onClick={onDelete} className="p-2 text-gray-400 hover:text-[#FF8474] hover:bg-[#FF8474]/10 rounded-full transition-colors"><Trash2 className="w-4 h-4" /></button>
+            </div>
+        </li>
+    );
+};
+
+const Barcode = ({ value }) => {
+    const svgRef = useRef(null);
+    useEffect(() => {
+        if (svgRef.current && value && typeof JsBarcode === 'function') {
+            try {
+                JsBarcode(svgRef.current, value, {
+                    format: "CODE128",
+                    lineColor: "#000",
+                    width: 2,
+                    height: 80,
+                    displayValue: true,
+                    margin: 10,
+                });
+            } catch (e) {
+                console.error("Barcode generation error:", e);
+            }
+        }
+    }, [value]);
+
+    if (typeof JsBarcode === 'undefined') return <p className="text-red-500 text-xs text-center">Barcode library not loaded.</p>;
+
+    return <svg ref={svgRef} className="w-full"></svg>;
+};
+
+const CameraScannerModal = ({ onCapture, onClose }) => {
+    const videoRef = useRef(null);
+    const canvasRef = useRef(null);
+    const [error, setError] = useState('');
+
+    useEffect(() => {
+        let activeStream = null;
+        const openCamera = async () => {
+            try {
+                activeStream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: 'environment' } 
+                });
+                if (videoRef.current) {
+                    videoRef.current.srcObject = activeStream;
+                }
+            } catch (err) {
+                console.error("Error accessing camera:", err);
+                setError('Could not access the camera. Please check permissions and try again.');
+            }
+        };
+
+        openCamera();
+
+        return () => {
+            if (activeStream) {
+                activeStream.getTracks().forEach(track => track.stop());
+            }
+        };
+    }, []);
+
+    const handleCaptureClick = () => {
+        if (videoRef.current && canvasRef.current) {
+            const video = videoRef.current;
+            const canvas = canvasRef.current;
+            const context = canvas.getContext('2d');
+            
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            
+            context.drawImage(video, 0, 0, video.videoWidth, video.videoHeight);
+            
+            const dataUrl = canvas.toDataURL('image/jpeg');
+            onCapture(dataUrl);
+        }
+    };
+
+    return (
+        <div className="fixed inset-0 bg-black bg-opacity-80 flex flex-col items-center justify-center z-50 animate-fade-in">
+            <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover"></video>
+            <canvas ref={canvasRef} className="hidden"></canvas>
+            
+            {error && <p className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-white bg-red-600 p-4 rounded-lg">{error}</p>}
+            
+            <button onClick={onClose} className="absolute top-4 right-4 text-white bg-black bg-opacity-50 rounded-full p-2">
+                <X className="w-8 h-8"/>
+            </button>
+            
+            <div className="absolute bottom-8 flex flex-col items-center">
+                <button onClick={handleCaptureClick} className="w-20 h-20 bg-white rounded-full border-4 border-gray-400 focus:outline-none focus:ring-4 focus:ring-[#7946FF]"></button>
+                <p className="text-white font-instrument mt-2">Tap to capture</p>
+            </div>
+        </div>
+    );
+};
+
+const BarcodeScannerModal = ({ onScan, onClose }) => {
+    const videoRef = useRef(null);
+    const [error, setError] = useState('');
+
+    useEffect(() => {
+        let controls;
+        let intervalId = null; // Defined in the outer scope for cleanup
+
+        const startScanner = async () => {
+            if (typeof window.ZXing === 'undefined') {
+                setError('Barcode scanning library is loading...');
+                intervalId = setInterval(() => {
+                    if (typeof window.ZXing !== 'undefined') {
+                        clearInterval(intervalId);
+                        startScanner();
+                    }
+                }, 100);
+                return;
+            }
+
+            setError('');
+            const codeReader = new window.ZXing.BrowserMultiFormatReader();
+
+            try {
+                const videoInputDevices = await codeReader.listVideoInputDevices();
+                if (videoInputDevices.length > 0) {
+                    controls = codeReader.decodeFromVideoDevice(undefined, videoRef.current, (result, err) => {
+                        if (result) {
+                            onScan(result.getText());
+                        }
+                        if (err && !(err instanceof window.ZXing.NotFoundException)) {
+                            setError('Error during scanning. Please try again.');
+                            console.error(err);
+                        }
+                    });
+                } else {
+                    setError('No camera found on this device.');
+                }
+            } catch (err) {
+                setError('Could not access the camera. Please check permissions.');
+                console.error(err);
+            }
+        };
+
+        startScanner();
+
+        return () => {
+            if (controls) {
+                controls.stop();
+            }
+            // Clean up the interval if the component unmounts before the library loads
+            if (intervalId) {
+                clearInterval(intervalId);
+            }
+        };
+    }, [onScan]);
+
+    return (
+        <div className="fixed inset-0 bg-black bg-opacity-80 flex flex-col items-center justify-center z-50 animate-fade-in">
+            <video ref={videoRef} className="w-full h-full object-cover"></video>
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-4/5 max-w-md h-48 border-4 border-dashed border-white rounded-lg opacity-75"></div>
+            {error && <p className="absolute bottom-24 text-white bg-red-600 p-2 rounded-md font-instrument">{error}</p>}
+            <button onClick={onClose} className="absolute top-4 right-4 text-white bg-black bg-opacity-50 rounded-full p-2">
+                <X className="w-8 h-8"/>
+            </button>
+            <div className="absolute bottom-8 text-center text-white font-instrument">
+                <p>Point camera at a barcode</p>
+            </div>
+        </div>
+    );
+};
+
+
+const UserInfoModal = ({ user, onClose }) => {
+    return (
+        <div className="absolute top-full left-0 mt-2 w-72 bg-white dark:bg-[#2d2545] rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 z-10 p-4 animate-fade-in">
+            <button onClick={onClose} className="absolute top-2 right-2 p-1 text-gray-400 hover:text-gray-600 dark:hover:text-white rounded-full">
+                <X className="w-4 h-4" />
+            </button>
+            <div className="flex items-center mb-3">
+                <div className="w-10 h-10 rounded-full bg-[#7946FF] flex items-center justify-center font-bold text-white text-lg mr-3">
+                    QD
+                </div>
+                <div>
+                    <h3 className="font-bold font-onest text-[#201A33] dark:text-white">Qhamani Dapo</h3>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">User</p>
+                </div>
+            </div>
+            <div>
+                <p className="text-xs text-gray-500 dark:text-gray-400 font-instrument mb-1">User ID</p>
+                <p className="font-instrument text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded-md break-all text-gray-600 dark:text-gray-300">
+                    {user ? user.uid : 'Loading...'}
+                </p>
+            </div>
+        </div>
+    );
+};
+
+const GeyserTile = ({ onClick }) => ( <div onClick={onClick} className="aspect-square bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-4 flex flex-col justify-between cursor-pointer hover:shadow-xl hover:-translate-y-1 transition-all duration-300"> <div> <div className="flex justify-between items-start"> <h3 className="font-onest font-bold text-[#201A33] dark:text-white">Geyser</h3> <Thermometer className="w-6 h-6 text-[#FF8474]" /> </div> <p className="text-xs text-gray-500 dark:text-gray-400 font-instrument">Control panel</p> </div> <div> <p className="text-5xl font-bold font-onest text-center text-[#201A33] dark:text-white">48<span className="text-3xl align-top">°C</span></p> <p className="text-xs text-[#3ED8CB] font-instrument text-center font-semibold">● Active</p> </div> </div> );
+const TodoListPreviewTile = ({ incompleteTasks, onClick }) => ( <div onClick={onClick} className="aspect-square bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-4 flex flex-col justify-between cursor-pointer hover:shadow-xl hover:-translate-y-1 transition-all duration-300"> <div> <div className="flex justify-between items-start"> <h3 className="font-onest font-bold text-[#201A33] dark:text-white">To-Do List</h3> <ListTodo className="w-6 h-6 text-[#7946FF]" /> </div> <p className="text-xs text-gray-500 dark:text-gray-400 font-instrument">{incompleteTasks.length} tasks today</p> </div> <div className="space-y-1 overflow-hidden"> {incompleteTasks.slice(0, 3).map(item => ( <p key={item.id} className="text-sm font-instrument text-gray-600 dark:text-gray-300 truncate"> - {item.text}</p> ))} {incompleteTasks.length > 3 && <p className="text-xs font-instrument text-gray-400 dark:text-gray-500">...and more</p>} {incompleteTasks.length === 0 && <p className="text-sm font-instrument text-gray-400 dark:text-gray-500">All tasks done!</p>} </div> </div> );
+const GroceryPreviewTile = ({ shoppingItems, onClick }) => ( <div onClick={onClick} className="aspect-square bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-4 flex flex-col justify-between cursor-pointer hover:shadow-xl hover:-translate-y-1 transition-all duration-300"> <div> <div className="flex justify-between items-start"> <h3 className="font-onest font-bold text-[#201A33] dark:text-white">Groceries</h3> <ShoppingCart className="w-6 h-6 text-[#3ED8CB]" /> </div> <p className="text-xs text-gray-500 dark:text-gray-400 font-instrument">{shoppingItems.length} items to buy</p> </div> <div className="space-y-1 overflow-hidden"> {shoppingItems.slice(0, 3).map(item => ( <p key={item.id} className="text-sm font-instrument text-gray-600 dark:text-gray-300 truncate"> - {item.text}</p> ))} {shoppingItems.length > 3 && <p className="text-xs font-instrument text-gray-400 dark:text-gray-500">...and more</p>} {shoppingItems.length === 0 && <p className="text-sm font-instrument text-gray-400 dark:text-gray-500">List is empty</p>} </div> </div> );
+const MealPlannerPreviewTile = ({ mealPlan, onClick }) => { const dayOfWeek = new Intl.DateTimeFormat('en-US', { weekday: 'long' }).format(new Date()).toLowerCase(); const todaysMeals = mealPlan[dayOfWeek]; return ( <div onClick={onClick} className="aspect-square bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-4 flex flex-col justify-between cursor-pointer hover:shadow-xl hover:-translate-y-1 transition-all duration-300"> <div> <div className="flex justify-between items-start"> <h3 className="font-onest font-bold text-[#201A33] dark:text-white">Meal Plan</h3> <Utensils className="w-6 h-6 text-[#FF8474]" /> </div> <p className="text-xs text-gray-500 dark:text-gray-400 font-instrument">Today's Meals</p> </div> <div className="space-y-1 overflow-hidden"> {todaysMeals ? ( <> <p className="text-sm font-instrument text-gray-600 dark:text-gray-300 truncate"><span className="font-semibold">B:</span> {todaysMeals.breakfast || '...'}</p> <p className="text-sm font-instrument text-gray-600 dark:text-gray-300 truncate"><span className="font-semibold">L:</span> {todaysMeals.lunch || '...'}</p> <p className="text-sm font-instrument text-gray-600 dark:text-gray-300 truncate"><span className="font-semibold">D:</span> {todaysMeals.dinner || '...'}</p> <p className="text-sm font-instrument text-gray-600 dark:text-gray-300 truncate"><span className="font-semibold">S:</span> {todaysMeals.snack || '...'}</p> </> ) : ( <p className="text-sm font-instrument text-gray-400 dark:text-gray-500">No meals planned for today.</p> )} </div> </div> ); };
+const RewardsPreviewTile = ({ rewardsCards, onClick }) => ( <div onClick={onClick} className="aspect-square bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-4 flex flex-col justify-between cursor-pointer hover:shadow-xl hover:-translate-y-1 transition-all duration-300"> <div> <div className="flex justify-between items-start"> <h3 className="font-onest font-bold text-[#201A33] dark:text-white">Rewards</h3> <CreditCard className="w-6 h-6 text-[#7946FF]" /> </div> <p className="text-xs text-gray-500 dark:text-gray-400 font-instrument">{rewardsCards.length} cards saved</p> </div> <div className="flex items-center justify-center h-full"> <ScanLine className="w-16 h-16 text-gray-200 dark:text-gray-700" /> </div> </div> );
+
+const EditMealModal = ({ meal, initialValue, onClose, onSave }) => { const [mealName, setMealName] = useState(initialValue); const inputRef = useRef(null); useEffect(() => { inputRef.current?.focus(); }, []); const handleSubmit = (e) => { e.preventDefault(); onSave(mealName); }; return ( <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 animate-fade-in" onClick={onClose}> <div className="bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-6 m-4 max-w-sm w-full" onClick={e => e.stopPropagation()}> <h3 className="font-onest text-lg font-bold text-[#201A33] dark:text-white capitalize">Edit {meal.mealType} for {meal.day}</h3> <form onSubmit={handleSubmit} className="mt-4"> <input ref={inputRef} type="text" value={mealName} onChange={(e) => setMealName(e.target.value)} placeholder="Enter meal name..." className="font-instrument w-full px-4 py-2 border border-gray-300 dark:border-gray-600 bg-transparent rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF8474]" /> <div className="flex justify-end space-x-2 mt-4"> <button type="button" onClick={onClose} className="font-instrument font-semibold px-4 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700">Cancel</button> <button type="submit" className="font-instrument font-semibold px-4 py-2 rounded-lg bg-[#FF8474] text-white hover:bg-opacity-90">Save</button> </div> </form> </div> </div> ); };
+
+// --- App Provider ---
+const AppProvider = ({ children }) => {
+    // Data state using localStorage for local persistence
+    const [tasks, setTasks] = useLocalStorage('plentify_tasks', []);
+    const [shoppingItems, setShoppingItems] = useLocalStorage('plentify_shopping_items', []);
+    const [inventoryItems, setInventoryItems] = useLocalStorage('plentify_inventory', []);
+    const [rewardsCards, setRewardsCards] = useLocalStorage('plentify_rewards_cards', []);
+    const [mealPlan, setMealPlan] = useLocalStorage('plentify_meal_plan', {});
+    
+    const [loading, setLoading] = useState(true);
+    const [toasts, setToasts] = useState([]);
+
+    // Mock User for local/GitHub presentation
+    const [user, setUser] = useState({ uid: 'local-user-demo-12345' });
+
+    // Simulate initial loading
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setLoading(false);
+        }, 1500);
+        return () => clearTimeout(timer);
+    }, []);
+
+    // --- Toast Notification Logic ---
+    const showToast = useCallback((message, type = 'info') => {
+        const id = `${Date.now()}-${Math.random()}`;
+        setToasts(prevToasts => [...prevToasts, { id, message, type }]);
+        setTimeout(() => {
+            setToasts(prevToasts => prevToasts.filter(toast => toast.id !== id));
+        }, 3000);
+    }, []);
+    
+    // --- Local Data Manipulation Functions ---
+    const actions = {
+        addItem: (collectionName, itemData) => {
+            const newItem = { id: Date.now().toString(), ...itemData };
+            const setters = {
+                tasks: setTasks,
+                shopping_items: setShoppingItems,
+                inventory: setInventoryItems,
+                rewards_cards: setRewardsCards,
+            };
+            if(setters[collectionName]) {
+                const dataToAdd = collectionName === 'rewards_cards'
+                    ? { ...newItem, isFavorite: false }
+                    : newItem;
+                setters[collectionName](prev => [...prev, dataToAdd]);
+                showToast('Item added!', 'success');
+            }
+        },
+        deleteItem: (collectionName, id) => {
+            const setters = {
+                tasks: setTasks,
+                shopping_items: setShoppingItems,
+                inventory: setInventoryItems,
+                rewards_cards: setRewardsCards,
+            };
+            if(setters[collectionName]) {
+                setters[collectionName](prev => prev.filter(item => item.id !== id));
+                showToast('Item deleted.', 'success');
+            }
+        },
+        setFavoriteRewardCard: (cardId) => {
+            setRewardsCards(prev => 
+                prev.map(card => ({
+                    ...card,
+                    isFavorite: card.id === cardId ? !card.isFavorite : false
+                }))
+            );
+            showToast('Favorite card updated.', 'success');
+        },
+        toggleTaskComplete: (taskId) => {
+            setTasks(prev => 
+                prev.map(task => 
+                    task.id === taskId ? { ...task, completed: !task.completed } : task
+                )
+            );
+        },
+        tickOffShoppingItem: (itemToMove) => {
+            setShoppingItems(prev => prev.filter(item => item.id !== itemToMove.id));
+            const newItem = { id: Date.now().toString(), text: itemToMove.text, quantity: '' };
+            setInventoryItems(prev => [...prev, newItem]);
+            showToast(`${itemToMove.text} moved to inventory.`, 'success');
+        },
+        markInventoryItemLow: (item) => {
+            const isAlreadyInList = shoppingItems.some(shoppingItem => shoppingItem.text.toLowerCase() === item.text.toLowerCase());
+            if (isAlreadyInList) {
+                showToast(`"${item.text}" is already on the shopping list.`, 'info');
+                return;
+            }
+            actions.addItem('shopping_items', { text: item.text, completed: false });
+        },
+        updateInventoryItem: (id, updatedData) => {
+            setInventoryItems(prev => 
+                prev.map(item => (item.id === id ? { ...item, ...updatedData } : item))
+            );
+        },
+        updateMeal: (day, mealType, mealName) => {
+            setMealPlan(prev => ({
+                ...prev,
+                [day]: { ...(prev[day] || {}), [mealType]: mealName }
+            }));
+            showToast('Meal plan updated!', 'success');
+        },
+        showToast,
+    };
+    
+    const data = { tasks, shoppingItems, inventoryItems, rewardsCards, mealPlan, loading, user };
+
+    return (
+        <DataContext.Provider value={data}>
+            <ActionsContext.Provider value={actions}>
+                <StyleInjector />
+                <ToastContainer toasts={toasts} />
+                {children}
+            </ActionsContext.Provider>
+        </DataContext.Provider>
+    );
+};
+
+// --- Main App Component (Handles Layout and Routing) ---
+export default function App() {
+    return (
+        <AppProvider>
+            <HomeHub />
+        </AppProvider>
+    );
+}
+
+const HomeHub = () => {
+    const [page, setPage] = useState('dashboard');
+    const [isMenuOpen, setIsMenuOpen] = useState(false);
+    const [isDarkMode, setIsDarkMode] = useLocalStorage('plentify_theme', false);
+    const { loading } = useData();
+
+    useEffect(() => {
+        document.documentElement.classList.toggle('dark', isDarkMode);
+    }, [isDarkMode]);
+
+    const renderPage = () => {
+        if (loading) {
+            switch(page) {
+                case 'dashboard': return <DashboardSkeleton />;
+                case 'tasks':
+                case 'shopping':
+                case 'inventory':
+                    return <ListSkeleton />;
+                default: return <LoadingSpinner />;
+            }
+        }
+
+        switch (page) {
+            case 'tasks': return <TodoList />;
+            case 'shopping': return <ShoppingList />;
+            case 'inventory': return <InventoryList />;
+            case 'mealPlanner': return <MealPlannerPage />;
+            case 'explore': return <ExplorePage />;
+            case 'rewards': return <RewardsCardsPage />;
+            case 'settings': return <SettingsPage isDarkMode={isDarkMode} setIsDarkMode={setIsDarkMode} />;
+            case 'dashboard':
+            default: return <Dashboard setPage={setPage} />;
+        }
+    };
+
+    return (
+         <div className="flex h-screen bg-[#F3F0FF] dark:bg-[#201A33] font-sans text-[#201A33] dark:text-[#EAE4FF] antialiased">
+            <Sidebar page={page} setPage={setPage} isMenuOpen={isMenuOpen} setIsMenuOpen={setIsMenuOpen} />
+            <div className="flex-1 flex flex-col overflow-hidden">
+                <Header setIsMenuOpen={setIsMenuOpen} page={page} />
+                <main className="flex-1 overflow-x-hidden overflow-y-auto bg-[#F3F0FF] dark:bg-[#201A33] p-4 md:p-6 lg:p-8">
+                    {renderPage()}
+                </main>
+            </div>
+        </div>
+    )
+}
+
+
+// --- LAYOUT & PAGE COMPONENTS ---
+
+const Sidebar = ({ page, setPage, isMenuOpen, setIsMenuOpen }) => {
+    const mainNavItems = [
+        { id: 'dashboard', icon: Home, label: 'Dashboard' },
+        { id: 'explore', icon: Compass, label: 'Explore' },
+        { id: 'shopping', icon: ShoppingCart, label: 'Grocery List' },
+        { id: 'inventory', icon: ClipboardList, label: 'Inventory' },
+        { id: 'mealPlanner', icon: Utensils, label: 'Meal Planner' },
+        { id: 'tasks', icon: ListTodo, label: 'To-Do List' },
+        { id: 'rewards', icon: CreditCard, label: 'Rewards Cards' },
+    ];
+    
+    const footerNavItem = { id: 'settings', icon: Settings, label: 'Settings' };
+
+    const NavLink = ({ id, icon: Icon, label }) => (
+        <a href="#" onClick={(e) => { e.preventDefault(); setPage(id); setIsMenuOpen(false); }}
+            className={`flex items-center px-4 py-3 text-gray-600 dark:text-gray-300 hover:bg-[#EAE4FF] dark:hover:bg-[#2d2545] hover:text-[#7946FF] dark:hover:text-white rounded-lg transition-colors duration-200 font-instrument ${ page === id ? 'bg-[#EAE4FF] dark:bg-[#2d2545] text-[#7946FF] dark:text-white font-semibold' : '' }`}>
+            <Icon className="w-5 h-5 mr-3" />
+            <span>{label}</span>
+        </a>
+    );
+
+    return (
+        <>
+            <div className={`fixed inset-0 bg-black bg-opacity-50 z-30 md:hidden ${isMenuOpen ? 'block' : 'hidden'}`} onClick={() => setIsMenuOpen(false)}></div>
+            <aside className={`absolute md:relative flex flex-col w-64 bg-white dark:bg-[#2d2545] shadow-lg h-full transform ${isMenuOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 transition-transform duration-300 ease-in-out z-40`}>
+                <div className="flex items-center justify-start h-20 border-b border-gray-200 dark:border-gray-700 px-4">
+                    <Home className="w-8 h-8 text-[#7946FF] flex-shrink-0" />
+                    <div className="ml-3 text-left">
+                        <h1 className="text-2xl font-bold text-[#201A33] dark:text-white font-onest">Plentify</h1>
+                        <p className="text-xs text-gray-500 dark:text-gray-400 font-instrument -mt-1">Smart Home Management</p>
+                    </div>
+                </div>
+                <nav className="flex-1 flex flex-col justify-between p-4">
+                    <div className="space-y-2">{mainNavItems.map(item => <NavLink key={item.id} {...item} />)}</div>
+                    <div><NavLink key={footerNavItem.id} {...footerNavItem} /></div>
+                </nav>
+            </aside>
+        </>
+    );
+};
+
+const Header = ({ setIsMenuOpen, page }) => {
+    const pageTitles = {
+        dashboard: 'Dashboard', shopping: 'Grocery List', inventory: 'Inventory', tasks: 'To-Do List',
+        rewards: 'Rewards Cards', settings: 'Settings', mealPlanner: 'Meal Planner', explore: 'Explore Offers',
+    };
+    return (
+        <header className="flex items-center justify-between h-16 bg-white dark:bg-[#2d2545] shadow-md px-4 md:px-6">
+            <button onClick={() => setIsMenuOpen(true)} className="md:hidden text-gray-600 dark:text-gray-300 focus:outline-none">
+                <Menu className="w-6 h-6" />
+            </button>
+            <div className="flex-1 text-center md:text-left">
+                 <h2 className="text-xl font-bold font-onest text-gray-700 dark:text-gray-200 capitalize">{pageTitles[page]}</h2>
+            </div>
+            <div className="w-6 md:hidden"></div>
+        </header>
+    );
+};
+
+
+const Dashboard = ({ setPage }) => {
+    const { tasks, shoppingItems, rewardsCards, mealPlan } = useData();
+    const [isGeyserModalOpen, setIsGeyserModalOpen] = useState(false);
+    const incompleteTasks = tasks.filter(task => !task.completed);
+
+    return (
+        <>
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6 animate-fade-in">
+                <GeyserTile onClick={() => setIsGeyserModalOpen(true)} />
+                <TodoListPreviewTile incompleteTasks={incompleteTasks} onClick={() => setPage('tasks')} />
+                <GroceryPreviewTile shoppingItems={shoppingItems} onClick={() => setPage('shopping')} />
+                <MealPlannerPreviewTile mealPlan={mealPlan} onClick={() => setPage('mealPlanner')} />
+                <RewardsPreviewTile rewardsCards={rewardsCards} onClick={() => setPage('rewards')} />
+            </div>
+            {isGeyserModalOpen && <GeyserControlModal onClose={() => setIsGeyserModalOpen(false)} />}
+        </>
+    );
+};
+
+const TodoList = () => {
+    const { tasks } = useData();
+    const { addItem, deleteItem, toggleTaskComplete } = useActions();
+    const [newItem, setNewItem] = useState('');
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        if (newItem.trim()) {
+            addItem('tasks', { text: newItem.trim(), completed: false });
+            setNewItem('');
+        }
+    };
+    
+    return (
+        <div className="max-w-3xl mx-auto animate-fade-in">
+            <div className="bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-6">
+                <h2 className="text-2xl font-bold font-onest mb-4 flex items-center">
+                    <ListTodo className="mr-3 text-[#7946FF]" /> To-Do List
+                </h2>
+                <form onSubmit={handleSubmit} className="flex mb-6 space-x-2">
+                    <input type="text" value={newItem} onChange={(e) => setNewItem(e.target.value)} placeholder="Add a new task..." className="font-instrument w-full px-4 py-2 border border-gray-300 dark:border-gray-600 bg-transparent rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7946FF]"/>
+                    <button type="submit" className="px-5 py-2 bg-[#7946FF] text-white rounded-lg hover:bg-opacity-90 focus:outline-none focus:ring-2 focus:ring-[#7946FF] focus:ring-offset-2 flex-shrink-0"><Plus /></button>
+                </form>
+                <ul className="space-y-3">
+                    {tasks.map((task) => (
+                        <ListItem key={task.id} item={task} onToggle={() => toggleTaskComplete(task.id, task.completed)} onDelete={() => deleteItem('tasks', task.id)} />
+                    ))}
+                    {tasks.length === 0 && <p className="text-center font-instrument text-gray-500 dark:text-gray-400 py-4">No tasks yet. Add one above!</p>}
+                </ul>
+            </div>
+        </div>
+    );
+};
+
+const ShoppingList = () => {
+    const { shoppingItems } = useData();
+    const { addItem, deleteItem, tickOffShoppingItem } = useActions();
+    const [newItem, setNewItem] = useState('');
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        if (newItem.trim()) {
+            addItem('shopping_items', { text: newItem.trim(), completed: false });
+            setNewItem('');
+        }
+    };
+
+    return (
+        <div className="max-w-3xl mx-auto animate-fade-in">
+            <div className="bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-6">
+                <h2 className="text-2xl font-bold mb-4 flex items-center font-onest">
+                    <ShoppingCart className="mr-3 text-[#3ED8CB]" /> Grocery List
+                </h2>
+                <form onSubmit={handleSubmit} className="flex mb-6 space-x-2">
+                    <input type="text" value={newItem} onChange={(e) => setNewItem(e.target.value)} placeholder="Add an item (e.g., Milk)..." className="font-instrument w-full px-4 py-2 border border-gray-300 dark:border-gray-600 bg-transparent rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3ED8CB] transition-shadow"/>
+                    <button type="submit" className="px-5 py-2 bg-[#3ED8CB] text-[#201A33] font-bold rounded-lg hover:bg-opacity-90 focus:outline-none focus:ring-2 focus:ring-[#3ED8CB] focus:ring-offset-2 transition-colors flex-shrink-0"><Plus className="w-5 h-5"/></button>
+                </form>
+                <ul className="space-y-3">
+                    {shoppingItems.map((item) => (
+                        <ListItem key={item.id} item={item} onToggle={() => tickOffShoppingItem(item)} onDelete={() => deleteItem('shopping_items', item.id)} />
+                    ))}
+                    {shoppingItems.length === 0 && <p className="text-center font-instrument text-gray-500 dark:text-gray-400 py-4">Your shopping list is empty.</p>}
+                </ul>
+            </div>
+        </div>
+    );
+};
+
+const InventoryList = () => {
+    const { inventoryItems, shoppingItems } = useData();
+    const { addItem, deleteItem, updateInventoryItem, markInventoryItemLow, showToast } = useActions();
+    const [newItem, setNewItem] = useState('');
+    const [ocrStatus, setOcrStatus] = useState('idle');
+    const [isCameraOpen, setIsCameraOpen] = useState(false);
+    const uploadInputRef = useRef(null);
+
+    const processImageWithTesseract = async (file) => {
+        if (typeof Tesseract === 'undefined') {
+            showToast('Scanning library is still loading, please wait.', 'info');
+            return;
+        }
+        setOcrStatus('scanning');
+        try {
+            const worker = await Tesseract.createWorker('eng');
+            const ret = await worker.recognize(file);
+            const lines = ret.data.text.split('\n').filter(line => line.trim() !== '');
+            lines.forEach(line => {
+                const cleanedLine = line.replace(/[^a-zA-Z0-9\s]/g, '').trim();
+                if (cleanedLine) {
+                    addItem('inventory', { text: cleanedLine, quantity: '1' });
+                }
+            });
+            await worker.terminate();
+            showToast(`${lines.length} items added from slip!`, 'success');
+        } catch (error) {
+            console.error('OCR Error:', error);
+            showToast('Could not read text from image.', 'error');
+        }
+        setOcrStatus('idle');
+    };
+    
+    const handleFileChange = (event) => { 
+        const file = event.target.files[0];
+        if (file) {
+            processImageWithTesseract(file);
+        }
+    };
+
+    const handleCapture = (imageDataUrl) => { 
+        setIsCameraOpen(false); 
+        processImageWithTesseract(imageDataUrl);
+    };
+    
+    const handleNewItemSubmit = (e) => { e.preventDefault(); if(newItem.trim()) { addItem('inventory', { text: newItem.trim(), quantity: '' }); setNewItem(''); } };
+
+    return (
+        <div className="max-w-3xl mx-auto animate-fade-in">
+             {isCameraOpen && <CameraScannerModal onCapture={handleCapture} onClose={() => setIsCameraOpen(false)} />}
+             <div className="bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-6">
+                 <h2 className="text-2xl font-bold font-onest mb-4 flex items-center">
+                     <ClipboardList className="mr-3 text-[#7946FF]" /> Inventory
+                 </h2>
+                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                     <button onClick={() => setIsCameraOpen(true)} className="w-full flex items-center justify-center p-4 bg-[#7946FF] text-white rounded-lg hover:bg-opacity-90 transition-colors space-x-2"> <Camera /> <span className="font-instrument">Scan Till Slips</span> </button>
+                     <button onClick={() => uploadInputRef.current.click()} className="w-full flex items-center justify-center p-4 bg-[#7946FF] text-white rounded-lg hover:bg-opacity-90 transition-colors space-x-2"> <Upload /> <span className="font-instrument">Upload Pictures</span> </button>
+                     <input type="file" ref={uploadInputRef} onChange={handleFileChange} className="hidden" accept="image/*" />
+                 </div>
+                  {ocrStatus === 'scanning' && <div className="text-center my-4 font-instrument text-[#7946FF] flex items-center justify-center"><Loader2 className="animate-spin mr-2" /> Reading items from slip...</div>}
+                 <form onSubmit={handleNewItemSubmit} className="flex mb-6 space-x-2">
+                     <input type="text" value={newItem} onChange={(e) => setNewItem(e.target.value)} placeholder="Manually add an item..." className="font-instrument w-full px-4 py-2 border border-gray-300 dark:border-gray-600 bg-transparent rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7946FF]"/>
+                     <button type="submit" className="px-5 py-2 bg-[#7946FF] text-white rounded-lg hover:bg-opacity-90 focus:outline-none focus:ring-2 focus:ring-[#7946FF] focus:ring-offset-2 transition-colors flex-shrink-0"><Plus /></button>
+                 </form>
+                  <ul className="space-y-3">
+                       {inventoryItems.map(item => ( <InventoryItem key={item.id} item={item} onUpdate={updateInventoryItem} onDelete={() => deleteItem('inventory', item.id)} onMarkLow={() => markInventoryItemLow(item)} /> ))}
+                       {inventoryItems.length === 0 && ocrStatus === 'idle' && <p className="text-center font-instrument text-gray-500 dark:text-gray-400 py-4">Your inventory is empty.</p>}
+                  </ul>
+             </div>
+        </div>
+    );
+};
+
+
+const RewardsCardsPage = () => {
+    const { rewardsCards } = useData();
+    const { addItem, deleteItem, setFavoriteRewardCard } = useActions();
+    const [cardName, setCardName] = useState('');
+    const [cardData, setCardData] = useState('');
+    const [isScannerOpen, setIsScannerOpen] = useState(false);
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        if (cardName.trim() && cardData.trim()) {
+            addItem('rewards_cards', { name: cardName.trim(), data: cardData.trim() });
+            setCardName('');
+            setCardData('');
+        }
+    };
+
+    const handleScanSuccess = (scannedData) => {
+        setIsScannerOpen(false);
+        setCardData(scannedData);
+    };
+
+    const favoriteCard = rewardsCards.find(c => c.isFavorite);
+    const otherCards = rewardsCards.filter(c => !c.isFavorite);
+
+    return (
+        <div className="max-w-3xl mx-auto animate-fade-in space-y-6">
+            {isScannerOpen && <BarcodeScannerModal onScan={handleScanSuccess} onClose={() => setIsScannerOpen(false)} />}
+            
+            {/* Add New Card Section */}
+            <div className="bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-6">
+                <h2 className="text-2xl font-bold mb-4 flex items-center font-onest">
+                    <Plus className="mr-3 text-[#7946FF]" /> Add New Card
+                </h2>
+                <form onSubmit={handleSubmit} className="space-y-4">
+                    <input type="text" value={cardName} onChange={(e) => setCardName(e.target.value)} placeholder="Card Name (e.g., Coffee Shop)" className="font-instrument w-full px-4 py-2 border border-gray-300 dark:border-gray-600 bg-transparent rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7946FF]" />
+                    <div className="flex space-x-2">
+                        <input type="text" value={cardData} onChange={(e) => setCardData(e.target.value)} placeholder="Card Number" className="font-instrument w-full px-4 py-2 border border-gray-300 dark:border-gray-600 bg-transparent rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7946FF]" />
+                        <button type="button" onClick={() => setIsScannerOpen(true)} className="p-3 bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-200 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600">
+                            <ScanLine className="w-5 h-5" />
+                        </button>
+                    </div>
+                    <button type="submit" className="w-full py-3 bg-[#7946FF] text-white font-bold rounded-lg hover:bg-opacity-90 transition-colors shadow-md">Add Card</button>
+                </form>
+            </div>
+
+            {/* Favorite Card Section */}
+            {favoriteCard && (
+                 <div className="bg-yellow-100 dark:bg-yellow-900/30 rounded-2xl shadow-lg p-6">
+                    <h2 className="text-2xl font-bold mb-4 flex items-center font-onest text-yellow-800 dark:text-yellow-300">
+                        <Star className="mr-3 fill-current" /> Favorite Card
+                    </h2>
+                    <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg">
+                        <h3 className="font-onest font-bold text-[#201A33] dark:text-white mb-2">{favoriteCard.name}</h3>
+                        <div className="bg-white p-2 rounded-md flex justify-center mb-4">
+                            <Barcode value={favoriteCard.data} />
+                        </div>
+                        <div className="flex items-center justify-end space-x-2">
+                            <button onClick={() => setFavoriteRewardCard(favoriteCard.id)} className="font-instrument text-sm font-semibold py-1 px-3 rounded-full bg-yellow-400 text-yellow-900">
+                                ★ Favorite
+                            </button>
+                            <button onClick={() => deleteItem('rewards_cards', favoriteCard.id)} className="p-2 text-gray-400 hover:text-[#FF8474] rounded-full hover:bg-[#FF8474]/10">
+                                <Trash2 className="w-4 h-4" />
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+            
+            {/* Other Cards Section */}
+            <div className="bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-6">
+                <h2 className="text-2xl font-bold mb-4 flex items-center font-onest">
+                    <CreditCard className="mr-3 text-[#7946FF]" /> Your Other Cards
+                </h2>
+                <div className="space-y-4">
+                    {otherCards.map(card => (
+                        <div key={card.id} className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg">
+                            <h3 className="font-onest font-bold text-[#201A33] dark:text-white mb-2">{card.name}</h3>
+                            <div className="bg-white p-2 rounded-md flex justify-center mb-4">
+                                <Barcode value={card.data} />
+                            </div>
+                            <div className="flex items-center justify-end space-x-2">
+                                <button onClick={() => setFavoriteRewardCard(card.id)} className="font-instrument text-sm font-semibold py-1 px-3 rounded-full bg-gray-200 dark:bg-gray-600 hover:bg-gray-300">
+                                    Set Favorite
+                                </button>
+                                <button onClick={() => deleteItem('rewards_cards', card.id)} className="p-2 text-gray-400 hover:text-[#FF8474] rounded-full hover:bg-[#FF8474]/10">
+                                    <Trash2 className="w-4 h-4" />
+                                </button>
+                            </div>
+                        </div>
+                    ))}
+                    {rewardsCards.length === 0 && <p className="text-center font-instrument text-gray-500 dark:text-gray-400 py-4">You haven't added any rewards cards yet.</p>}
+                     {rewardsCards.length > 0 && otherCards.length === 0 && <p className="text-center font-instrument text-gray-500 dark:text-gray-400 py-4">No other cards.</p>}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+
+const MealPlannerPage = () => {
+    const { mealPlan } = useData();
+    const { updateMeal } = useActions();
+    const todayIndex = new Date().getDay(); const adjustedTodayIndex = todayIndex === 0 ? 6 : todayIndex - 1; const [currentDayIndex, setCurrentDayIndex] = useState(adjustedTodayIndex); const [editingMeal, setEditingMeal] = useState(null); const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']; const currentDay = days[currentDayIndex];
+    const handleSave = (mealName) => { if (editingMeal) { updateMeal(editingMeal.day, editingMeal.mealType, mealName); setEditingMeal(null); } };
+    const goToPrevDay = () => setCurrentDayIndex((prevIndex) => (prevIndex - 1 + 7) % 7); const goToNextDay = () => setCurrentDayIndex((prevIndex) => (prevIndex + 1) % 7);
+
+    return (
+        <div className="animate-fade-in">
+            {editingMeal && <EditMealModal meal={editingMeal} initialValue={mealPlan[editingMeal.day]?.[editingMeal.mealType] || ''} onClose={() => setEditingMeal(null)} onSave={handleSave} />}
+            <div className="bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-6 max-w-md mx-auto">
+                <h2 className="text-2xl font-bold font-onest text-[#201A33] dark:text-white mb-4 flex items-center justify-center"><Utensils className="mr-3 text-[#FF8474]" />Meal Planner</h2>
+                <div className="flex items-center justify-between mb-6">
+                    <button onClick={goToPrevDay} className="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 hover:text-gray-800"><ChevronLeft className="w-6 h-6" /></button>
+                    <h3 className="font-onest font-bold text-xl capitalize text-center">{currentDay}</h3>
+                    <button onClick={goToNextDay} className="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 hover:text-gray-800"><ChevronRight className="w-6 h-6" /></button>
+                </div>
+                <div className="space-y-3">
+                    {['breakfast', 'lunch', 'dinner', 'snack'].map(type => ( <MealSlot key={type} type={type} meal={mealPlan[currentDay]?.[type]} onClick={() => setEditingMeal({ day: currentDay, mealType: type })} /> ))}
+                </div>
+            </div>
+        </div>
+    );
+};
+const MealSlot = ({ type, meal, onClick }) => ( <div onClick={onClick} className="bg-gray-50 dark:bg-gray-800 p-3 rounded-lg cursor-pointer hover:bg-[#FF8474]/20 transition-colors border border-gray-200 dark:border-gray-700"> <p className="font-instrument font-semibold text-xs text-gray-500 dark:text-gray-400 capitalize">{type}</p> <p className="font-instrument text-sm text-[#201A33] dark:text-white truncate">{meal || 'Click to add...'}</p> </div> );
+
+const ExplorePage = () => ( <div className="animate-fade-in"> <div className="text-center mb-8"> <h2 className="text-3xl font-bold font-onest text-[#201A33] dark:text-white">Explore Partner Offers</h2> <p className="font-instrument text-gray-500 dark:text-gray-400 mt-2">Discover exclusive deals and savings for your home.</p> </div> <div className="grid grid-cols-1 md:grid-cols-2 gap-6"> <OfferCategoryCard icon={Shield} title="Home Insurance" description="Protect your home and belongings with trusted insurance partners." offers={[ { partner: 'Outsurance', deal: 'Get a R500 voucher on signup.' }, { partner: 'Santam', deal: '10% off your first year premium.' }, ]} bgColor="bg-[#EAE4FF]" textColor="text-[#7946FF]" /> <OfferCategoryCard icon={Wifi} title="WiFi & Fibre" description="Get connected with fast and reliable internet packages." offers={[ { partner: 'MTN Fibre', deal: 'First month free on 24-month contracts.' }, { partner: 'Telkom', deal: 'Free installation worth R1500.' }, ]} bgColor="bg-[#3ED8CB]/20" textColor="text-[#3ED8CB]" /> <OfferCategoryCard icon={BellRing} title="Home Security" description="Keep your family safe with state-of-the-art alarm systems." offers={[ { partner: 'ADT Security', deal: 'Free outdoor camera with new systems.' }, { partner: 'Chubb', deal: '3 months of free monitoring.' }, ]} bgColor="bg-[#FF8474]/20" textColor="text-[#FF8474]" /> <OfferCategoryCard icon={ShoppingCart} title="Supermarket Specials" description="Browse the latest catalogues from your favourite stores." offers={[ { partner: 'Checkers', deal: 'View the latest Xtra Savings deals.' }, { partner: 'Pick n Pay', deal: 'Weekly Smart Shopper specials.' }, ]} bgColor="bg-yellow-100" textColor="text-yellow-800" /> </div> </div> );
+const OfferCategoryCard = ({ icon: Icon, title, description, offers, bgColor, textColor }) => ( <div className={`rounded-2xl shadow-lg p-6 flex flex-col ${bgColor} dark:bg-opacity-20`}> <div className="flex items-center mb-4"> <Icon className={`w-8 h-8 mr-4 ${textColor}`} /> <h3 className={`font-onest text-xl font-bold ${textColor}`}>{title}</h3> </div> <p className="font-instrument text-sm text-gray-600 dark:text-gray-300 mb-4 flex-1">{description}</p> <div className="space-y-2 mb-6"> {offers.map((offer, index) => ( <div key={index} className="flex items-start"> <Check className={`w-4 h-4 mr-2 mt-1 flex-shrink-0 ${textColor}`} /> <p className="font-instrument text-sm text-gray-700 dark:text-gray-200"><span className="font-semibold">{offer.partner}:</span> {offer.deal}</p> </div> ))} </div> <button className="w-full mt-auto py-2 px-4 bg-white dark:bg-[#2d2545] text-gray-700 dark:text-white font-bold rounded-lg hover:bg-gray-50 dark:hover:bg-opacity-80 transition-colors shadow-md"> View Offers </button> </div> );
+
+const SettingsPage = ({ isDarkMode, setIsDarkMode }) => {
+    const [loadsheddingOn, setLoadsheddingOn] = useState(true);
+    const [isUserModalOpen, setIsUserModalOpen] = useState(false);
+    const { user } = useData();
+
+    return ( 
+        <div className="max-w-3xl mx-auto animate-fade-in"> 
+            <div className="bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-6"> 
+                <div className="relative">
+                    <h2 
+                        className="font-onest text-2xl font-bold text-[#201A33] dark:text-white mb-2 cursor-pointer inline-block"
+                        onClick={() => setIsUserModalOpen(!isUserModalOpen)}
+                    >
+                        Qhamani Dapo
+                    </h2>
+                    {isUserModalOpen && <UserInfoModal user={user} onClose={() => setIsUserModalOpen(false)} />}
+                </div>
+                <p className="font-instrument text-gray-500 dark:text-gray-400 mb-8">Manage your account and app settings.</p> 
+                <div className="space-y-2"> 
+                    <SettingsItem icon={isDarkMode ? Sun : Moon} label="Theme" action={<Switch checked={isDarkMode} onChange={() => setIsDarkMode(!isDarkMode)} />} onClick={() => setIsDarkMode(!isDarkMode)} /> 
+                    <SettingsItem icon={Zap} label="Loadshedding plan" action={ <div className="flex items-center space-x-2"> <span className={`font-instrument text-sm font-semibold py-1 px-2 rounded-md ${loadsheddingOn ? 'bg-green-100 text-green-700' : 'bg-gray-200 text-gray-600'}`}> {loadsheddingOn ? 'ON' : 'OFF'} </span> <ChevronRight className="w-5 h-5 text-gray-400" /> </div> } onClick={() => setLoadsheddingOn(!loadsheddingOn)} /> 
+                    <SettingsItem icon={PlusSquare} label="Add a device" onClick={() => {}} /> 
+                    <SettingsItem icon={Lock} label="Change password" onClick={() => {}} /> 
+                    <SettingsItem icon={LogOut} label="Sign out" isDestructive={true} onClick={() => {}} /> 
+                </div> 
+            </div> 
+        </div> 
+    );
+}
+const SettingsItem = ({ icon: Icon, label, action, onClick, isDestructive = false }) => ( <div role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onClick() }} onClick={onClick} className={`w-full flex items-center justify-between p-4 rounded-lg text-left transition-colors duration-200 cursor-pointer ${ isDestructive ? 'text-[#FF8474] hover:bg-[#FF8474]/10' : 'text-[#201A33] dark:text-white hover:bg-gray-100 dark:hover:bg-gray-800' }`}> <div className="flex items-center"> <Icon className={`w-6 h-6 mr-4 ${isDestructive ? 'text-[#FF8474]' : 'text-[#7946FF]'}`} /> <span className="font-instrument font-medium">{label}</span> </div> <div className="flex items-center"> {action || <ChevronRight className="w-5 h-5 text-gray-400" />} </div> </div> );
+
+const GeyserSettings = () => {
+    const [isWifiOn, setIsWifiOn] = useState(true);
+    const [isSolarMode, setIsSolarMode] = useState(false);
+
+    return (
+        <div>
+            <div className="flex justify-between items-center py-4 border-b border-gray-200 dark:border-gray-700">
+                <div>
+                    <h3 className="font-bold font-instrument text-lg text-[#201A33] dark:text-white">Wi-Fi Connection</h3>
+                    <p className="font-instrument text-sm text-gray-500 dark:text-gray-400">{isWifiOn ? 'Connected' : 'Disconnected'}</p>
+                </div>
+                <Switch checked={isWifiOn} onChange={() => setIsWifiOn(!isWifiOn)} />
+            </div>
+
+            <div className="flex justify-between items-center py-4">
+                <div>
+                    <h3 className="font-bold font-instrument text-lg text-[#201A33] dark:text-white">Solar Mode</h3>
+                    <p className="font-instrument text-sm text-gray-500 dark:text-gray-400">Prioritizes using solar power.</p>
+                </div>
+                <Switch checked={isSolarMode} onChange={() => setIsSolarMode(!isSolarMode)} />
+            </div>
+        </div>
+    );
+};
+
+const GeyserControlModal = ({ onClose }) => { 
+    const [page, setPage] = useState('status'); 
+    const renderContent = () => { 
+        switch (page) { 
+            case 'savings': return <GeyserSavings />; 
+            case 'routine': return <GeyserRoutine />; 
+            case 'settings': return <GeyserSettings />;
+            case 'status': 
+            default: return <GeyserStatus />; 
+        } 
+    }; 
+    return ( <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-50 animate-fade-in" onClick={onClose}> <div className="bg-[#F3F0FF] dark:bg-[#2d2545] rounded-3xl shadow-2xl w-full max-w-md h-[90vh] max-h-[700px] m-4 flex flex-col" onClick={e => e.stopPropagation()}> <div className="p-4 border-b border-gray-200 dark:border-gray-700"> <h2 className="font-onest text-xl font-bold text-center text-[#201A33] dark:text-white">Geyser Control</h2> </div> <nav className="flex justify-around border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-[#2d2545]"> <GeyserTab id="status" label="Status" activeTab={page} setTab={setPage} /> <GeyserTab id="routine" label="Routine" activeTab={page} setTab={setPage} /> <GeyserTab id="savings" label="Savings" activeTab={page} setTab={setPage} /><GeyserTab id="settings" label="Settings" activeTab={page} setTab={setPage} /> </nav> <div className="flex-1 overflow-y-auto p-6"> {renderContent()} </div> <button onClick={onClose} className="absolute top-3 right-3 text-gray-400 hover:text-gray-600"> <X className="w-6 h-6"/> </button> </div> </div> ); };
+const GeyserTab = ({ id, label, activeTab, setTab }) => ( <button onClick={() => setTab(id)} className={`font-instrument font-semibold text-sm py-3 px-4 transition-colors duration-200 ${ activeTab === id ? 'text-[#7946FF] border-b-2 border-[#7946FF]' : 'text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-white' }`}> {label} </button> );
+const GeyserStatus = () => { const [isHeating, setIsHeating] = useState(false); if (isHeating) { return ( <div className="text-center"> <p className="font-instrument text-gray-600 dark:text-gray-300">Your water is warm.</p> <p className="font-onest font-bold text-7xl text-[#201A33] dark:text-white my-2">55<span className="align-top text-4xl">°C</span></p> <button className="font-instrument text-[#7946FF] font-semibold border border-[#EAE4FF] bg-[#EAE4FF] dark:border-[#2d2545] dark:bg-[#2d2545] rounded-full px-4 py-2 text-sm hover:bg-opacity-80 transition"> Change max temperature </button> <div className="bg-[#7946FF] text-white rounded-xl shadow-lg p-4 my-8 text-center font-instrument font-semibold"> <p>Your geyser is heating additional hot water</p> </div> <div className="space-y-3"> <button onClick={() => setIsHeating(false)} className="w-full bg-[#FF8474] text-white font-bold py-3 rounded-xl hover:bg-opacity-90 transition shadow-md">Turn off now</button> <button className="w-full bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold py-3 rounded-xl hover:bg-gray-300 dark:hover:bg-gray-600 transition">Turn on Vacation Mode</button> </div> </div> ); } return ( <div className="text-center"> <p className="font-instrument text-gray-600 dark:text-gray-300">Your water is warm.</p> <p className="font-onest font-bold text-7xl text-[#201A33] dark:text-white my-2">48<span className="align-top text-4xl">°C</span></p> <button className="font-instrument text-[#7946FF] font-semibold border border-[#EAE4FF] bg-[#EAE4FF] dark:border-[#2d2545] dark:bg-[#2d2545] rounded-full px-4 py-2 text-sm hover:bg-opacity-80 transition"> Change max temperature </button> <div className="bg-white dark:bg-[#2d2545] rounded-2xl shadow-sm p-4 my-8 text-center"> <p className="font-instrument text-sm text-gray-600 dark:text-gray-300">Your normal hot water use will be met until <span className="font-bold text-[#201A33] dark:text-white">9:00pm</span></p> </div> <div className="space-y-3"> <p className="font-instrument text-sm text-gray-500 dark:text-gray-400">Get additional hot water by turning on now, or delay until 4:00am tomorrow</p> <button onClick={() => setIsHeating(true)} className="w-full bg-[#7946FF] text-white font-bold py-3 rounded-xl hover:bg-opacity-90 transition shadow-md">Turn on now</button> <button className="w-full bg-[#201A33] text-white font-bold py-3 rounded-xl hover:bg-opacity-90 transition shadow-md">Delay</button> <button className="w-full bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold py-3 rounded-xl hover:bg-gray-300 dark:hover:bg-gray-600 transition">Turn on Vacation Mode</button> </div> </div> ); };
+const GeyserRoutine = () => { const [routines, setRoutines] = useState([ { id: 1, time: "4:00 AM - 10:00 AM", days: "Mon, Tue, Wed, Thu", type: 'morning', heatingOption: 'Keep warm', active: true }, { id: 2, time: "4:00 AM - 12:00 PM", days: "Fridays", type: 'morning', heatingOption: 'Keep warm', active: true }, { id: 3, time: "6:00 AM - 12:00 PM", days: "Sundays", type: 'evening', heatingOption: 'Heat once', active: false }, { id: 4, time: "7:00 AM - 12:00 PM", days: "Saturdays", type: 'morning', heatingOption: 'Keep warm', active: true }, ]); const [addRoutineStep, setAddRoutineStep] = useState(0); const [newRoutine, setNewRoutine] = useState(null); const [editingRoutine, setEditingRoutine] = useState(null); const [routineToDelete, setRoutineToDelete] = useState(null); const [activeMenu, setActiveMenu] = useState(null); const handleAddRoutine = () => { setEditingRoutine(null); setNewRoutine({ type: 'morning', startTime: '7:00 AM', endTime: '7:30 AM', days: { M: false, T: false, W: false, Th: false, F: false, Sa: false, Su: false }, heatingOption: 'Heat once' }); setAddRoutineStep(1); }; const handleEditRoutine = (routine) => { setActiveMenu(null); setEditingRoutine(routine); const [startTime, endTime] = routine.time.split(' - '); const daysOfWeek = ["M", "T", "W", "Th", "F", "Sa", "Su"]; const dayShorts = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]; const routineDays = routine.days.split(', '); const days = daysOfWeek.reduce((acc, day, index) => { acc[day] = routineDays.includes(dayShorts[index]); return acc; }, {}); setNewRoutine({ type: routine.type || 'morning', startTime, endTime, days, heatingOption: routine.heatingOption || 'Heat once', }); setAddRoutineStep(1); }; const handleSaveRoutine = () => { const daysOfWeek = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]; const selectedDays = Object.entries(newRoutine.days) .filter(([, isSelected]) => isSelected) .map(([dayKey]) => daysOfWeek[["M", "T", "W", "Th", "F", "Sa", "Su"].indexOf(dayKey)]) .join(', '); const finalRoutine = { id: editingRoutine ? editingRoutine.id : routines.length + 1, time: `${newRoutine.startTime} - ${newRoutine.endTime}`, days: selectedDays || "No days selected", type: newRoutine.type, heatingOption: newRoutine.heatingOption, active: editingRoutine ? editingRoutine.active : true, }; if (editingRoutine) { setRoutines(routines.map(r => r.id === editingRoutine.id ? finalRoutine : r)); } else { setRoutines([...routines, finalRoutine]); } setAddRoutineStep(0); setNewRoutine(null); setEditingRoutine(null); }; const handleDeleteRoutine = () => { setRoutines(routines.filter(r => r.id !== routineToDelete.id)); setRoutineToDelete(null); }; const handleToggleRoutine = (id) => { setRoutines(prevRoutines => prevRoutines.map(r => (r.id === id ? { ...r, active: !r.active } : r)) ); }; const updateNewRoutine = (key, value) => { setNewRoutine(prev => ({...prev, [key]: value})); }; if (addRoutineStep > 0) { const steps = [ <AddRoutineStep1 key={1} routine={newRoutine} setRoutine={updateNewRoutine} />, <AddRoutineStep2 key={2} routine={newRoutine} setRoutine={updateNewRoutine} />, <AddRoutineStep3 key={3} routine={newRoutine} setRoutine={updateNewRoutine} />, ]; return ( <div className="flex flex-col h-full"> <div className="flex-1"> {steps[addRoutineStep - 1]} </div> <div className="flex items-center justify-between pt-4 border-t border-gray-200 dark:border-gray-700"> <button onClick={() => addRoutineStep === 1 ? setAddRoutineStep(0) : setAddRoutineStep(s => s - 1)} className="font-instrument font-semibold text-gray-600 dark:text-gray-300 hover:text-gray-800 dark:hover:text-white"> {addRoutineStep === 1 ? 'Cancel' : 'Back'} </button> {addRoutineStep < 3 ? ( <button onClick={() => setAddRoutineStep(s => s + 1)} className="bg-[#7946FF] text-white font-bold py-2 px-6 rounded-lg hover:bg-opacity-90 transition"> Next </button> ) : ( <button onClick={handleSaveRoutine} className="bg-[#3ED8CB] text-[#201A33] font-bold py-2 px-6 rounded-lg hover:bg-opacity-90 transition"> {editingRoutine ? 'Update Routine' : 'Save Routine'} </button> )} </div> </div> ); } return ( <div> {routineToDelete && ( <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 animate-fade-in"> <div className="bg-white dark:bg-[#2d2545] rounded-2xl shadow-lg p-6 m-4 max-w-sm w-full"> <h3 className="font-onest text-lg font-bold text-[#201A33] dark:text-white">Delete Routine?</h3> <p className="font-instrument text-gray-600 dark:text-gray-300 my-2">Are you sure you want to delete the routine for {routineToDelete.time} on {routineToDelete.days}?</p> <div className="flex justify-end space-x-2 mt-4"> <button onClick={() => setRoutineToDelete(null)} className="font-instrument font-semibold px-4 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700">Cancel</button> <button onClick={handleDeleteRoutine} className="font-instrument font-semibold px-4 py-2 rounded-lg bg-[#FF8474] text-white hover:bg-opacity-90">Delete</button> </div> </div> </div> )} <div className="text-center mb-6"> <h3 className="font-onest text-xl font-bold">Hot water routines</h3> <p className="font-instrument text-gray-500 dark:text-gray-400 text-sm">Add more daily hot water routines as needed</p> </div> <div className="space-y-4"> {routines.map(routine => ( <div key={routine.id} className="bg-white dark:bg-[#2d2545] rounded-xl shadow-sm p-4 flex items-center justify-between"> <div> <p className="font-onest font-bold text-[#201A33] dark:text-white">{routine.time}</p> <p className="font-instrument text-sm text-gray-500 dark:text-gray-400">{routine.days}, <span className="text-[#7946FF] font-semibold">{routine.heatingOption || 'Keep warm'}</span></p> </div> <div className="flex items-center space-x-2"> <Switch checked={routine.active} onChange={() => handleToggleRoutine(routine.id)} /> <div className="relative"> <button onClick={() => setActiveMenu(activeMenu === routine.id ? null : routine.id)} className="p-2 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-full"> <MoreVertical className="w-5 h-5" /> </button> {activeMenu === routine.id && ( <div className="absolute right-0 mt-2 w-32 bg-white dark:bg-[#2d2545] rounded-md shadow-lg z-10 animate-fade-in" onMouseLeave={() => setActiveMenu(null)}> <button onClick={() => handleEditRoutine(routine)} className="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-t-md">Edit</button> <button onClick={() => { setRoutineToDelete(routine); setActiveMenu(null); }} className="w-full text-left px-4 py-2 text-sm text-[#FF8474] hover:bg-gray-100 dark:hover:bg-gray-600 rounded-b-md">Delete</button> </div> )} </div> </div> </div> ))} </div> <button onClick={handleAddRoutine} className="w-full mt-6 bg-[#EAE4FF] text-[#7946FF] font-bold py-3 rounded-xl hover:bg-opacity-80 transition"> + Add Routine </button> </div> ); };
+const AddRoutineStep1 = ({ routine, setRoutine }) => ( <div className="text-center"> <h3 className="font-onest text-2xl text-[#201A33] dark:text-white mb-8">Choose your routine</h3> <div className="space-y-4"> <button onClick={() => setRoutine('type', 'morning')} className={`w-full py-4 rounded-full font-bold text-lg transition-all ${routine.type === 'morning' ? 'bg-cyan-200 text-cyan-800 scale-105' : 'bg-cyan-50 text-cyan-700 hover:bg-cyan-100'}`}> morning </button> <button onClick={() => setRoutine('type', 'afternoon')} className={`w-full py-4 rounded-full font-bold text-lg transition-all ${routine.type === 'afternoon' ? 'bg-orange-200 text-orange-800 scale-105' : 'bg-orange-50 text-orange-700 hover:bg-orange-100'}`}> afternoon </button> <button onClick={() => setRoutine('type', 'evening')} className={`w-full py-4 rounded-full font-bold text-lg transition-all ${routine.type === 'evening' ? 'bg-fuchsia-200 text-fuchsia-800 scale-105' : 'bg-fuchsia-50 text-fuchsia-700 hover:bg-fuchsia-100'}`}> evening </button> </div> </div> );
+const AddRoutineStep2 = ({ routine, setRoutine }) => { const typeColors = { morning: 'bg-cyan-200 text-cyan-800', afternoon: 'bg-orange-200 text-orange-800', evening: 'bg-fuchsia-200 text-fuchsia-800', }; const toggleDay = (day) => { setRoutine('days', {...routine.days, [day]: !routine.days[day]}); }; const toggleEveryDay = (e) => { const isChecked = e.target.checked; setRoutine('days', { M: isChecked, T: isChecked, W: isChecked, Th: isChecked, F: isChecked, Sa: isChecked, Su: isChecked }); }; const isEveryDay = Object.values(routine.days).every(d => d); return ( <div className="text-center"> <h3 className="font-onest text-2xl text-[#201A33] dark:text-white mb-6"> Schedule your <span className={`px-3 py-1 rounded-lg ${typeColors[routine.type]}`}>{routine.type}</span> routine </h3> <div className="flex items-center justify-center space-x-2 text-gray-500 dark:text-gray-400 font-instrument mb-2"> <span>between</span> <span className="font-bold text-xl bg-[#EAE4FF] text-[#7946FF] px-3 py-1 rounded-lg">{routine.startTime}</span> <span>and</span> <span className="font-bold text-xl bg-[#EAE4FF] text-[#7946FF] px-3 py-1 rounded-lg">{routine.endTime}</span> </div> <p className="text-gray-500 dark:text-gray-400 font-instrument mb-6">on</p> <div className="flex justify-center space-x-2 mb-6"> {Object.entries({ M: 'M', T: 'T', W: 'W', Th: 'T', F: 'F', Sa: 'S', Su: 'S' }).map(([key, label]) => ( <button key={key} onClick={() => toggleDay(key)} className={`w-10 h-10 rounded-full font-bold border-2 transition-colors ${routine.days[key] ? 'bg-[#7946FF] text-white border-[#7946FF]' : 'text-[#7946FF] border-[#7946FF]/50 hover:bg-[#EAE4FF]'}`}> {label} </button> ))} </div> <div className="flex items-center justify-center"> <input type="checkbox" id="everyday" checked={isEveryDay} onChange={toggleEveryDay} className="w-4 h-4 text-[#7946FF] bg-gray-100 border-gray-300 rounded focus:ring-[#7946FF]" /> <label htmlFor="everyday" className="ml-2 font-instrument text-gray-700 dark:text-gray-200">Every day</label> </div> </div> ); };
+const AddRoutineStep3 = ({ routine, setRoutine }) => { const typeColors = { morning: 'bg-cyan-200 text-cyan-800', afternoon: 'bg-orange-200 text-orange-800', evening: 'bg-fuchsia-200 text-fuchsia-800', }; return ( <div className="text-center"> <h3 className="font-onest text-2xl text-[#201A33] dark:text-white mb-8"> Choose your heating needs for your <span className={`px-3 py-1 rounded-lg ${typeColors[routine.type]}`}>morning</span> routine </h3> <div className="relative bg-gray-200 dark:bg-gray-700 rounded-full p-1 flex items-center mb-6"> <span className={`absolute top-1 bottom-1 left-1 w-1/2 bg-white dark:bg-gray-500 rounded-full shadow-md transition-transform duration-300 ${routine.heatingOption === 'Keep warm' ? 'translate-x-full' : 'translate-x-0'}`}></span> <button onClick={() => setRoutine('heatingOption', 'Heat once')} className="relative z-10 w-1/2 py-2 font-semibold font-instrument transition-colors">Heat once</button> <button onClick={() => setRoutine('heatingOption', 'Keep warm')} className="relative z-10 w-1/2 py-2 font-semibold font-instrument transition-colors">Keep warm</button> </div> <p className="font-instrument text-sm text-[#7946FF] font-semibold mb-8 cursor-pointer">Not sure?</p> <div className="bg-[#3ED8CB]/20 text-[#201A33] dark:text-white p-4 rounded-xl flex items-center space-x-3"> <Zap className="w-8 h-8 text-[#3ED8CB] flex-shrink-0" /> <p className="font-instrument text-sm text-left"> <span className="font-bold">HotBot idea:</span> Try <span className="font-bold border-b border-[#3ED8CB]">Heat once</span> to maximise your savings if you won't be using a lot of water. </p> </div> </div> ); };
+const GeyserSavings = () => { const [isOpen, setIsOpen] = useState(true); return ( <div className="text-center"> <Zap className="w-16 h-16 text-[#7946FF] bg-[#EAE4FF] dark:bg-[#2d2545] rounded-full p-3 mx-auto" /> <p className="font-onest font-bold text-4xl text-[#201A33] dark:text-white mt-4">R3 552</p> <p className="font-instrument text-gray-500 dark:text-gray-400">Total saved since 20 January 2021</p> <div className="mt-8"> <button onClick={() => setIsOpen(!isOpen)} className="w-full flex justify-between items-center bg-[#7946FF] text-white font-bold px-4 py-3 rounded-xl"> <span>This month I saved</span> <ChevronDown className={`w-5 h-5 transition-transform ${isOpen ? 'rotate-180' : ''}`} /> </button> {isOpen && ( <div className="bg-white dark:bg-[#2d2545] rounded-b-xl shadow-md p-6 flex justify-around items-center"> <div> <p className="font-onest font-bold text-2xl">21.28 kWh</p> <p className="font-instrument text-sm text-gray-500 dark:text-gray-400">Electricity</p> </div> <div className="border-l border-gray-200 dark:border-gray-700 h-10"></div> <div> <p className="font-onest font-bold text-2xl">R101</p> <p className="font-instrument text-sm text-gray-500 dark:text-gray-400">Money</p> </div> </div> )} <p className="font-instrument text-sm text-gray-500 dark:text-gray-400 mt-2">in the last 15 days</p> </div> </div> ); };
+
+
+
+
